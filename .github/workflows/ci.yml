@@ -38,6 +38,11 @@ jobs:
       - run: cargo test --locked
 
   windows-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each needs a machine where Sound95 has never run.
+        test: [e2e, e2e-signin]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,11 +60,11 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/e2e
           SOUND95_BIN: src-tauri/target/debug/sound95.exe
-        run: tools/e2e.sh | tee e2e.log; grep -q '^RESULT failures=0' e2e.log
+        run: tools/${{ matrix.test }}.sh | tee e2e.log; grep -q '^RESULT failures=0' e2e.log && ! grep -qE '^(FAIL|TIMEOUT)' e2e.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-e2e
+          name: windows-${{ matrix.test }}
           path: |
             e2e.log
             ${{ runner.temp }}/e2e

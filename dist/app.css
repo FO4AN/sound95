@@ -429,3 +429,23 @@ select.dropdown:focus-visible { outline: 1px dotted var(--text); outline-offset:
 .look-preview[data-skin="modern"] .lp-hero { border-radius: 3px 3px 0 0; background: linear-gradient(var(--accent-deep), var(--panel)); }
 .look-preview[data-skin="modern"] .lp-bar { background: transparent; }
 .look-preview[data-skin="modern"] .lp-play { border-radius: 50%; background: var(--fg); }
+
+/* Signing in, and the page while a session loads. */
+.signin-face { position: relative; }
+.signin-face > img { width: 32px; height: 32px; }
+.signin-face > .brand-mark { display: none; }
+.signin-text { display: grid; gap: 8px; }
+.signin-text h2 { margin: 0; font-size: inherit; }
+.signin-text p { margin: 0; }
+.entry { display: grid; place-content: center; justify-items: center; gap: 12px; min-height: 100%; color: var(--muted); }
+.entry .brand-mark { width: 48px; height: 48px; }
+.connecting .marquee { width: 200px; }
+.loading i { display: none; }
+
+/* Glass, offered once. */
+.glass-offer { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 14px; align-items: center; }
+.glass-offer p { margin: 0 0 8px; }
+.glass-offer .look-preview { height: 84px; }
+
+.tile-play { display: none; }
+#ambient { display: none; }

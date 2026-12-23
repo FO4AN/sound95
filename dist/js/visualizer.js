@@ -279,6 +279,23 @@ function drawBars(ctx, w, h) {
   }
 }
 
+/** Rounded bars in the canvas's own text colour, for Now Playing. */
+export function drawSoft(ctx, w, h, memory) {
+  // Looked up now and then rather than each frame, since it makes the page lay out.
+  if (!(memory.age > 0)) { memory.color = getComputedStyle(ctx.canvas).color; memory.age = 20; }
+  memory.age -= 1;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = memory.color;
+  const cell = w / BANDS;
+  const wide = Math.max(2, cell * 0.56);
+  ctx.beginPath();
+  for (let i = 0; i < BANDS; i++) {
+    const tall = Math.max(wide, audio.bands[i] * h);
+    ctx.roundRect(i * cell + (cell - wide) / 2, h - tall, wide, tall, wide / 2);
+  }
+  ctx.fill();
+}
+
 function drawScope(ctx, w, h) {
   clearTo(ctx, w, h);
   ctx.fillStyle = '#004000';
@@ -600,7 +617,7 @@ function frame(now) {
     const h = Math.max(1, Math.round(height / pixel));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    MODES[mode].draw(canvas.getContext('2d'), w, h, memory);
+    (surface.draw || MODES[mode].draw)(canvas.getContext('2d'), w, h, memory);
   }
   const heard = { level: audio.level, bass: bass(), playing: player.playing };
   for (const fn of audioListeners) fn(heard);
@@ -615,7 +632,7 @@ function wake() {
 }
 
 /** Starts drawing onto a canvas. Returns its handle, with `mode` and `detach()`. */
-export function attachVisual(canvas, { mode = 'bars', pixel = 1 } = {}) {
+export function attachVisual(canvas, { mode = 'bars', pixel = 1, draw = null } = {}) {
   // The picture fills the content box, since padding isn't drawn on, and a new size
   // is redrawn at once even when nothing is playing.
   const resized = new ResizeObserver(([entry]) => {
@@ -624,7 +641,7 @@ export function attachVisual(canvas, { mode = 'bars', pixel = 1 } = {}) {
     syncCapture(); // a hidden one wants no audio, and one shown again does
   });
   const surface = {
-    canvas, mode, pixel, memory: {}, width: 0, height: 0,
+    canvas, mode, pixel, draw, memory: {}, width: 0, height: 0,
     detach() { resized.disconnect(); surfaces.delete(surface); syncCapture(); },
   };
   resized.observe(canvas);

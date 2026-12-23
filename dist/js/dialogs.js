@@ -5,6 +5,7 @@ import { el, clear, errorText } from './dom.js';
 import { icon } from './icons.js';
 import { api } from './api.js';
 import { leave } from './motion.js';
+import { lastAccount } from './session.js';
 
 const overlays = () => document.getElementById('overlays');
 
@@ -87,21 +88,27 @@ export function prompt(title, label, { placeholder = '', okText = tr('OK') } = {
 /** Resolves 'logged-on', or 'cancelled'. */
 export function logonDialog() {
   return dialog(tr('Log In to SoundCloud'), (close) => {
-    const body = el('div', { class: 'dialog-row' });
+    const body = el('div', { class: 'dialog-row signin' });
     const footer = [];
+    const known = lastAccount();
+    const face = () => el('span', { class: 'dialog-icon signin-face' },
+      known?.avatar ? el('img', { src: known.avatar, alt: '' }) : icon('keys'),
+      document.querySelector('.brand-mark').cloneNode(true));
 
     let attempt = 0;
-    const start = async () => {
+    // `fresh` forgets who signed in here before, to pick another account.
+    const start = async (fresh) => {
       const mine = ++attempt;
-      clear(body,
-        el('span', { class: 'dialog-icon' }, icon('keys')),
-        el('div', { style: 'display:grid;gap:10px' },
+      clear(body, face(),
+        el('div', { class: 'signin-text' },
+          el('h2', {}, tr('Almost there')),
           el('p', {}, tr('Sign in to SoundCloud in the window that just opened.')),
+          el('p', { class: 'tiny' }, tr('It closes by itself when you are done.')),
           el('div', { class: 'marquee sunken' })));
       footer.forEach((b) => { if (b !== cancel) b.disabled = true; });
       waiting = true;
       try {
-        await api.login();
+        await api.login(fresh);
         close('logged-on');
       } catch (e) {
         // Cancel here already went back to the start, or a newer try owns the dialog.
@@ -114,11 +121,12 @@ export function logonDialog() {
 
     const idle = (note) => {
       footer.forEach((b) => { b.disabled = false; });
-      clear(body,
-        el('span', { class: 'dialog-icon' }, icon('keys')),
-        el('div', { style: 'display:grid;gap:8px' },
-          el('p', {}, tr('Log in with your SoundCloud account. Your likes, playlists and follows come with you.')),
-          el('p', {}, tr('New to SoundCloud? Choose New Account and sign up for free on its site.')),
+      clear(body, face(),
+        el('div', { class: 'signin-text' },
+          el('h2', {}, known ? tr('Welcome back, {name}', { name: known.name }) : tr('Your music, right here')),
+          el('p', {}, known ? tr('SoundCloud wants you to sign in again. It only takes a moment.')
+            : tr('Log in with your SoundCloud account. Your likes, playlists and follows come with you.')),
+          el('p', { class: 'tiny' }, tr('You stay logged in until you log off. Your password goes straight to SoundCloud.')),
           note ? el('p', { class: 'tiny' }, note) : null));
     };
 
@@ -127,13 +135,15 @@ export function logonDialog() {
       if (waiting) { api.cancelLogin(); waiting = false; idle(); return; }
       close('cancelled');
     };
-    const logOn = el('button', { class: 'default', onClick: start }, tr('Log In'));
-    const create = el('button', { onClick: start }, tr('New Account'));
+    const logOn = el('button', { class: 'default', onClick: () => start(false) }, tr('Log In'));
+    const create = known
+      ? el('button', { onClick: () => start(true) }, tr('Use Another Account'))
+      : el('button', { onClick: () => start(false) }, tr('New Account'));
     const cancel = el('button', { onClick: dismiss }, tr('Cancel'));
     footer.push(logOn, create, cancel);
     idle();
     return { body, buttons: footer, onDismiss: dismiss };
-  });
+  }, { width: 400 });
 }
 
 /** Resolves true if you want the plug-ins, which is what opens a password prompt. */

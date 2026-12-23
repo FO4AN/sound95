@@ -3651,7 +3651,7 @@ dependencies = [
 
 [[package]]
 name = "sound95"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "discord-rich-presence",
  "libc",

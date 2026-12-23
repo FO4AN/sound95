@@ -65,6 +65,7 @@ export function errorText(e) {
   if (e?.code === 'rate_limited') {
     return e.retry_after ? tr('SoundCloud rate limit reached. Try again in {seconds}s.', { seconds: e.retry_after }) : e.message;
   }
+  if (e?.code === 'not_renewed') return tr('SoundCloud could not renew your login just now. Try again, or log in again.');
   if (e?.code === 'forbidden') return tr('SoundCloud refused this.');
   return e?.message || String(e);
 }

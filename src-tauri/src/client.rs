@@ -47,6 +47,18 @@ pub fn expired() -> AppError {
     )
 }
 
+/// SoundCloud didn't renew the login, but didn't turn it down either.
+pub fn not_renewed() -> AppError {
+    AppError::new(
+        "not_renewed",
+        "SoundCloud could not renew your login just now. Try again, or log in again.",
+    )
+}
+
+pub fn unreachable() -> AppError {
+    AppError::new("network", "Could not reach SoundCloud.")
+}
+
 fn api_base() -> String {
     // Lets the mock server in tools/ stand in for the real one. Compiled out of
     // release builds, so nothing can redirect a real user's session.

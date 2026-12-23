@@ -7,7 +7,7 @@ import { clear, el, errorText, fmtTime, setStatus } from './dom.js';
 import { icon, setIcon } from './icons.js';
 import { checkForUpdates, watchForUpdates } from './updates.js';
 import { aboutDialog, audioAskDialog, audioSetupDialog, closeMenu, logonDialog, message, showMenu } from './dialogs.js';
-import { isLiked, loadSession, onSessionChange, session, toggleLike } from './session.js';
+import { forgetAccount, isLiked, lastAccount, loadSession, onSessionChange, session, toggleLike } from './session.js';
 import {
   clearUpcoming, cycleRepeat, durationMs, getVolume, jumpTo, next, onPlayerChange, onProgress, player, positionMs,
   prev, restorePlayer, seekTo, setVolume, togglePlay, toggleShuffle,
@@ -19,6 +19,9 @@ import { attachVisual, onVisualizerToggle, toggleVisualizer, visualizerOpen } fr
 import { karaokeOpen, onKaraokeToggle, toggleKaraoke } from './karaoke.js';
 import { restoreBackdrop } from './backdrop.js';
 import { welcomeIfNew } from './welcome.js';
+import { startAmbient } from './ambient.js';
+import { toggleNowPlaying } from './nowplaying.js';
+import { currentSkin } from './themes.js';
 
 const $ = (id) => document.getElementById(id);
 const appWindow = () => window.__TAURI__.window.getCurrentWindow();
@@ -60,16 +63,29 @@ window.addEventListener('blur', () => $('titlebar').classList.add('idle'));
 
 /* ---------- Session actions ---------- */
 
+/** Loads the session, first getting back one that SoundCloud still remembers. */
+async function enter() {
+  try {
+    await api.resume();
+    const status = await loadSession();
+    session.connecting = false;
+    return status;
+  } catch (e) {
+    if (e?.code === 'session_expired') session.connecting = false;
+    throw e;
+  }
+}
+
 /**
- * Sound95 can hold a session it couldn't check, when it started offline. Signing in
- * again would clear the cookie that renews it, so Log In tries that session first and
- * keeps it while SoundCloud can't be reached.
+ * SoundCloud may still remember a login that Sound95 couldn't check, because it
+ * started offline say, or has lost. So Log In tries that first, and only asks when
+ * there's none or SoundCloud won't renew it.
  */
 async function retryHeldSession() {
-  if (!(await api.status().catch(() => null))?.logged_on) return false;
   setStatus(tr('Loading...'), { sticky: true });
   try {
-    await loadSession();
+    const status = await enter();
+    if (!status.logged_on) { setStatus(tr('Ready')); return false; }
     setStatus(tr('Ready'));
     refresh();
     return true;
@@ -80,10 +96,21 @@ async function retryHeldSession() {
   }
 }
 
+let asking = false; // a reconnection that fails must not ask a second time
+
 async function logOn() {
-  if (await retryHeldSession()) return;
-  const result = await logonDialog();
+  if (asking) return;
+  asking = true;
+  let result;
+  try {
+    if (await retryHeldSession()) return;
+    if (!session.connecting) refresh();
+    result = await logonDialog();
+  } finally {
+    asking = false;
+  }
   if (result !== 'logged-on') return;
+  session.connecting = false;
   try {
     await loadSession();
     setStatus(tr('Logged in as {name}', { name: session.user?.username }));
@@ -103,7 +130,9 @@ window.addEventListener('sound95:expired', async ({ detail }) => {
   try {
     const status = await loadSession().catch(() => null);
     if (status?.logged_on) return;
-    refresh();
+    // Still held, so it keeps trying behind the dialog.
+    if (detail.code === 'not_renewed') reconnect(detail);
+    else refresh();
     setStatus(errorText(detail), { sticky: true });
     await logOn();
   } finally {
@@ -114,6 +143,8 @@ window.addEventListener('sound95:expired', async ({ detail }) => {
 async function logOff() {
   setMe(null); // a request that Log Off cuts short isn't a session expiring
   try {
+    forgetAccount();
+    session.connecting = false;
     await api.logout();
     setStatus(tr('Logged off'));
   } catch (e) {
@@ -321,7 +352,7 @@ function renderPlayer() {
   $('np-title').textContent = track ? track.title : tr('Nothing playing');
   $('np-title').disabled = !track;
   $('np-title').title = track ? tr('Open track page') : '';
-  $('np-art').title = track ? tr('Open track page') : '';
+  $('np-art').title = !track ? '' : currentSkin() === 'modern' ? tr('Now Playing') : tr('Open track page');
   $('np-artist').textContent = track ? `${track.artist}${player.preview ? tr(' (preview)') : ''}` : '';
   $('np-artist').disabled = !track?.userUrn;
   $('np-like').disabled = !track || !session.user;
@@ -393,7 +424,7 @@ $('queue-clear').addEventListener('click', clearUpcoming);
 $('np-like').addEventListener('click', () => player.current && toggleLike(player.current));
 const openCurrent = () => player.current && openTrack(player.current, player.queue, player.index);
 $('np-title').addEventListener('click', openCurrent);
-$('np-art').addEventListener('click', openCurrent);
+$('np-art').addEventListener('click', () => (currentSkin() === 'modern' ? toggleNowPlaying() : openCurrent()));
 $('viz-toggle').addEventListener('click', toggleVisualizer);
 $('mini-viz').addEventListener('click', toggleVisualizer);
 $('karaoke-toggle').addEventListener('click', toggleKaraoke);
@@ -569,26 +600,43 @@ onLanguageChange(() => {
 });
 
 const RECONNECT_MS = 10_000;
+const RECONNECT_MOST_MS = 300_000;
 
-/** Sound95 started without a connection: the session comes back when the network does. */
-function reconnect(reason) {
+/** The session couldn't be checked or renewed: it comes back when SoundCloud does. */
+function reconnect(reason, wait = RECONNECT_MS) {
+  if (!session.connecting) {
+    session.connecting = true;
+    refresh();
+  }
   setStatus(errorText(reason), { sticky: true });
   setTimeout(async () => {
-    if (session.user) return; // Log In found the session working again
+    // Log In found the session working again, or a Log Off ended it.
+    if (session.user || !session.connecting) return;
     try {
-      await loadSession();
+      const status = await enter();
       setStatus(tr('Ready'));
       refresh();
+      if (!status.logged_on) await logOn();
     } catch (e) {
       if (e?.code === 'session_expired') await logOn();
-      else reconnect(e);
+      else reconnect(e, Math.min(wait * 2, RECONNECT_MOST_MS));
     }
-  }, RECONNECT_MS);
+  }, wait);
+}
+
+/** What's on the page until the session is in: who it's for, if that's known. */
+function showEntry() {
+  const known = lastAccount();
+  clear($('content'), el('div', { class: 'entry' },
+    document.querySelector('.brand-mark').cloneNode(true),
+    el('p', {}, known ? tr('Welcome back, {name}', { name: known.name }) : tr('Loading...'))));
 }
 
 async function boot() {
   applyTheme();
   translatePage();
+  showEntry();
+  startAmbient();
   restoreBackdrop().catch(() => {});
   applyCloseToTray().catch(() => {});
   renderTray();
@@ -613,7 +661,7 @@ async function boot() {
   // The plug-in check and the session load run together, though the audio dialogs
   // still come before the log in ones.
   const checking = api.audioStatus();
-  const loading = loadSession();
+  const loading = enter();
   loading.catch(() => {});
   await ensureAudio(checking).catch((e) => setStatus(errorText(e), { sticky: true }));
   try {
@@ -625,6 +673,7 @@ async function boot() {
     go({ name: 'home' });
     if (e?.code === 'session_expired') await logOn();
     else reconnect(e);
+    if (e?.code === 'not_renewed') await logOn();
   }
 }
 

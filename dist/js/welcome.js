@@ -1,15 +1,16 @@
 // The welcome you get once, the first time you're logged in: a hello, a choice of
 // look with a preview of each, and a send-off. Picking a look applies it on the
 // spot, so the welcome itself changes with it. A setup wizard in Classic, a card
-// in Modern.
+// in Modern. Those who were here before Glass are shown it once instead.
 
 import { tr } from './i18n.js';
 import { el } from './dom.js';
 import { THEMES, applyTheme, savedTheme } from './themes.js';
 import { crossfade, leave } from './motion.js';
-import { syncModal } from './dialogs.js';
+import { dialog, syncModal } from './dialogs.js';
 
 const DONE_KEY = 'sound95.welcomed';
+const GLASS_KEY = 'sound95.glassShown';
 
 export function welcomed() {
   try { return localStorage.getItem(DONE_KEY) === '1'; } catch { return true; }
@@ -25,9 +26,32 @@ const mark = () => document.querySelector('.brand-mark').cloneNode(true);
 
 const lookName = (theme) => tr(theme.label);
 
+const seenGlass = () => { try { return localStorage.getItem(GLASS_KEY) === '1'; } catch { return true; } };
+const sawGlass = () => { try { localStorage.setItem(GLASS_KEY, '1'); } catch { /* optional */ } };
+
+/** Offers Glass, once, to someone who chose their look before there was one. */
+async function offerGlass() {
+  if (seenGlass()) return;
+  if (savedTheme().startsWith('glass')) { sawGlass(); return; }
+  const glass = THEMES.find((theme) => theme.id === 'glass');
+  const wanted = await dialog(tr('New Look'), (close) => ({
+    body: el('div', { class: 'glass-offer' }, lookPreview(glass),
+      el('div', {},
+        el('p', {}, tr('Meet Glass: see-through panels over light that takes its colours from the music.')),
+        el('p', { class: 'tiny' }, tr('You can switch back any time in File > Settings.')))),
+    buttons: [
+      el('button', { class: 'default', onClick: () => close(true) }, tr('Try It')),
+      el('button', { onClick: () => close(false) }, tr('Keep My Look')),
+    ],
+  }), { width: 420 });
+  sawGlass();
+  if (wanted) crossfade(() => applyTheme('glass'));
+}
+
 /** Shows the welcome if it hasn't been shown yet. Resolves when it's done. */
 export function welcomeIfNew(name) {
-  if (welcomed()) return Promise.resolve();
+  if (welcomed()) return offerGlass();
+  sawGlass();
   return new Promise((resolve) => {
     let step = 0;
     let chosen = savedTheme();

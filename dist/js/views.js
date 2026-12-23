@@ -7,7 +7,7 @@ import {
 } from './api.js';
 import { clear, el, errorText, fmtCount, fmtTime, setStatus, whileShown } from './dom.js';
 import { icon } from './icons.js';
-import { onSkinChange } from './themes.js';
+import { currentSkin, onSkinChange } from './themes.js';
 import { dialog, prompt, showMenu } from './dialogs.js';
 import { emitChange, isLiked, onSessionChange, session, toggleLike } from './session.js';
 import { enqueue, onPlayerChange, playList, player, togglePlay } from './player.js';
@@ -111,7 +111,10 @@ async function render() {
   const { route } = entry;
   navListeners.forEach((fn) => fn(route));
   content.scrollTop = 0;
-  clear(content, el('div', { class: 'view note' }, tr('Loading...')));
+  if (session.connecting && !session.user) { clear(content, connecting()); return; }
+  clear(content, el('div', { class: 'view note loading' }, el('span', {}, tr('Loading...')),
+    // Modern shows the shape of what's coming instead of the word.
+    Array.from({ length: 7 }, () => el('i', { ariaHidden: 'true' }))));
   try {
     const node = await VIEWS[route.name](route, () => token === renderToken);
     if (token === renderToken) {
@@ -203,10 +206,17 @@ function trackRow(track, list, index) {
       content.querySelectorAll('.row.selected').forEach((r) => r.classList.remove('selected'));
       node.classList.add('selected');
       if (e.target.closest('.heart')) toggleLike(track);
+      // Modern's row numbers turn into a play button under the pointer.
+      if (e.target.closest('.num') && !blocked && currentSkin() === 'modern') {
+        if (node.classList.contains('playing')) togglePlay();
+        else playList(list, index);
+      }
     },
     onDblclick: (e) => {
       clearTimeout(opening);
-      if (!blocked && !e.target.closest('.heart')) playList(list, index);
+      if (blocked || e.target.closest('.heart')) return;
+      if (e.target.closest('.num') && currentSkin() === 'modern') return; // its first click played
+      playList(list, index);
     },
     onContextmenu: (e) => {
       e.preventDefault();
@@ -270,11 +280,27 @@ function trackList(first, load) {
   return { node, tracks };
 }
 
-function tile({ art, fallback, name, sub, onOpen }) {
+function tile({ art, fallback, name, sub, onOpen, onPlay }) {
   return el('div', { class: 'tile', title: name, onClick: onOpen },
     art ? el('img', { class: 'tile-art', src: art, alt: '', loading: 'lazy' }) : el('span', { class: 'tile-art' }, icon(fallback)),
+    onPlay ? el('button', {
+      class: 'tile-play',
+      title: tr('Play'),
+      ariaLabel: tr('Play'),
+      onClick: (e) => { e.stopPropagation(); onPlay(); },
+    }, icon('play')) : null,
     el('span', { class: 'tile-name' }, name),
     sub ? el('span', { class: 'tile-sub' }, sub) : null);
+}
+
+async function playPlaylist(urn) {
+  try {
+    const { items } = await playlistPages(await api.get(paths.playlist(urn)))(0);
+    if (items.length) playList(items, 0);
+    else setStatus(tr('This playlist is empty.'));
+  } catch (e) {
+    setStatus(errorText(e));
+  }
 }
 
 const playlistTile = (p) => tile({
@@ -283,6 +309,7 @@ const playlistTile = (p) => tile({
   name: p.title,
   sub: p.count != null ? tr('{count} tracks', { count: p.count }) : p.owner,
   onOpen: () => go({ name: 'playlist', urn: p.urn }),
+  onPlay: () => playPlaylist(p.urn),
 });
 
 const userTile = (u) => tile({
@@ -355,6 +382,14 @@ function tabs(items, selected, onSelect) {
 async function pagedTrackView(target, normalize = normalizeTrack) {
   const load = (t) => page(t, normalize);
   return trackList(await load(target), load);
+}
+
+/** Every page, while a login that's still held can't be checked or renewed. */
+function connecting() {
+  return el('div', { class: 'empty connecting' }, icon('user'),
+    el('div', {}, tr('Logging you back in...')),
+    el('div', { class: 'marquee sunken' }),
+    el('button', { onClick: () => window.dispatchEvent(new Event('sound95:logon')) }, tr('Try Now')));
 }
 
 function logOnPrompt(text, iconName = 'keys') {
