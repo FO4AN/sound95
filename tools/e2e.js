@@ -80,8 +80,9 @@
     await check(() => byText('.welcome h1', 'Welcome to Sound95, flint95'), 'the first logon shows a welcome');
     await log('SHOT welcome');
     await sleep(800);
+    await check(() => $('html').dataset.glass === 'on' && skin() === 'modern', 'a first start looks like Glass');
     await clickText('.welcome button', 'Continue');
-    await check(() => $$('.look-card').length === 10, 'the welcome offers every look');
+    await check(() => $$('.look-card').length === 12, 'the welcome offers every look');
     $('.look-card[data-look="modern"]').click();
     const branded = () => getComputedStyle($('.brand')).display !== 'none';
     await check(() => skin() === 'modern' && $('#tp-play svg.ic') && branded(), 'picking Modern restyles the app at once');
@@ -415,7 +416,7 @@
     };
     await openSettings('File', 'Settings');
     await check(() => theme() === 'light' && $('.settings select').value === 'light', 'the light theme is the default');
-    await check(() => $$('.settings select')[0].querySelectorAll('option').length === 10, 'every look is offered');
+    await check(() => $$('.settings select')[0].querySelectorAll('option').length === 12, 'every look is offered');
     page('general');
     await check(() => $$('.options input')[0].checked && !$$('.options input')[1].checked, 'closing to the tray is on and Discord is off by default');
     choose('dark', 'ru');

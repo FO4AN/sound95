@@ -1,8 +1,8 @@
 # Sound95
 
 A Windows 95 style desktop client for SoundCloud, laid out like Spotify: library
-tree, main pane, Up Next queue and a bottom player bar. Prefer today's look? The Modern
-themes swap the 1995 chrome for rounded cards and smooth animations. Built with Tauri 2, Rust and
+tree, main pane, Up Next queue and a bottom player bar. Prefer today's look? The Glass and
+Modern themes swap the 1995 chrome for see-through panels and smooth animations. Built with Tauri 2, Rust and
 plain JavaScript, with no frontend build step.
 
 ![Sound95 playing a track with the Visualizer open](docs/screenshot.png)
@@ -27,7 +27,8 @@ There's also a `.deb` for Debian and Ubuntu, and you can run the `.AppImage` dir
 
 Click **Log In** and sign in on SoundCloud's own page, in the window that opens. There's
 nothing else to set up. Your likes, playlists and follows live on SoundCloud, so they
-sync everywhere.
+sync everywhere. You stay logged in until you choose Log Off: when SoundCloud can't be
+reached, Sound95 keeps your login and tries again.
 
 ## Updates
 
@@ -54,8 +55,12 @@ built into the app is refused.
   directly by apps, so they have to come from its own page.
 - **Any window size.** The layout folds down to fit a small window or a tiling tile.
 - **Looks.** Eight Windows 95 schemes (Light, Dark, Desert, Eggplant, Rainy Day, Rose, Spruce and
-  High Contrast) and two Modern ones, dark and light. The first time you log on, a welcome lets
+  High Contrast), two Modern ones, and two Glass ones: see-through panels over drifting light that
+  takes its colours from the artwork of what's playing. The first time you log on, a welcome lets
   you try them all before you start. File > Settings changes it later.
+- **Now Playing.** In the Modern and Glass themes, click the artwork in the player bar for a big
+  view of the track, with what's up next. Escape closes it. Rows and playlists there play with one
+  click: on a row's number, or the button on a playlist's picture.
 - **Animations.** The Modern themes open, close and switch things with smooth animations, at
   Slow, Normal or Fast. Settings can turn them off, and they start off if your system asks for
   reduced motion. The Windows 95 themes stay instant, like the real thing.
@@ -110,9 +115,10 @@ creeps up, and `tools/install-linux.sh` checks for it too.
 ## How it works
 
 - `src-tauri/src/login.rs`: opens SoundCloud's sign-in page in its own window and keeps
-  the session it leaves behind. Sessions last about a day, so it renews them by loading
-  the website out of sight. The page can't call the app, and no client ID or secret is
-  involved.
+  the session it leaves behind. Sessions last about a day, so it renews them from a
+  hidden page of the website, the way the site's own scripts do. SoundCloud clears its long-lived cookie when it turns a login
+  down, so only that ends one; any other failure is tried again. The page can't call the
+  app, and no client ID or secret is involved.
 - `src-tauri/src/client.rs`: API client. Holds the session and keeps requests on the API
   origin. It talks to api-v2, the website's API, because the public API answers website
   sessions with 403.
@@ -134,7 +140,8 @@ creeps up, and `tools/install-linux.sh` checks for it too.
   [Widget](https://developers.soundcloud.com/docs/api/html5-widget), so listeners stream
   directly and don't use the app's stream limit. The player bar controls it.
 - `dist/js/themes.js`, `dist/win95.css`, `dist/modern.css`: the colour schemes and the two
-  skins. Modern restyles the same page, so every feature works in both.
+  skins. Modern restyles the same page, so every feature works in both. `dist/glass.css` and
+  `dist/js/ambient.js` make Glass out of Modern.
 - `dist/js/backdrop.js`, `dist/js/gif.js`: the background. GIFs are decoded in the app so
   their speed can follow the music, which an `<img>` can't do.
 - `dist/js/`: the rest of the UI.
@@ -145,6 +152,7 @@ creeps up, and `tools/install-linux.sh` checks for it too.
 cd src-tauri && cargo test
 cd .. && node tools/check-gif.mjs   # GIF decoder against ImageMagick's frames
 OUT=/tmp/s95 tools/e2e.sh   # needs a debug build
+OUT=/tmp/s95-signin tools/e2e-signin.sh   # signing in and staying signed in
 ```
 
 `tools/mock-soundcloud.mjs` stands in for SoundCloud, including its sign-in page, and

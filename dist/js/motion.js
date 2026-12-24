@@ -66,8 +66,16 @@ export function leave(node) {
   setTimeout(finish, 500 * (SPEEDS[motionSpeed()] ?? 1));
 }
 
+const FADE_START_MS = 400;
+
 /** Runs `change` as a cross-fade where the system can, or straight away. */
 export function crossfade(change) {
-  if (animating() && document.startViewTransition) document.startViewTransition(change);
-  else change();
+  if (!animating() || !document.startViewTransition) { change(); return; }
+  let done = false;
+  const once = () => { if (!done) { done = true; change(); } };
+  const fade = document.startViewTransition(once);
+  // A newer fade cuts this one short, which is fine.
+  for (const step of [fade.ready, fade.updateCallbackDone, fade.finished]) step.catch(() => {});
+  // It waits for the window to be drawn, which one that's out of sight never is.
+  setTimeout(() => { if (!done) { once(); fade.skipTransition(); } }, FADE_START_MS);
 }

@@ -1,12 +1,13 @@
 // Stand-in for SoundCloud, for testing Sound95 without a real account. Copies the
 // parts of api-v2 and the website that the app depends on, quirks included:
 // playlists have no urn and only fill in their first five tracks, the genre filter
-// only matches lowercase, and pages hand out sessions to whoever has the refresh
-// cookie. Every API request must carry "Authorization: OAuth <token>".
+// only matches lowercase, and the refresh cookie buys one new session.
+// Every API request must carry "Authorization: OAuth <token>".
 //
 //   node tools/mock-soundcloud.mjs            # port 17996
 //   SOUND95_API_BASE=http://127.0.0.1:17996 SOUND95_SIGNIN_URL=http://127.0.0.1:17996/signin \
-//     SOUND95_RENEW_URL=http://127.0.0.1:17996/ cargo run     # debug builds only
+//     SOUND95_RENEW_URL=http://127.0.0.1:17996/robots.txt \
+//     SOUND95_HOME_URL=http://127.0.0.1:17996/home cargo run     # debug builds only
 
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -41,7 +42,8 @@ const TRACK_PAGE = `<!doctype html><button>Like</button><audio autoplay src="${s
 </script>`;
 const access = new Set();
 const refresh = new Set();
-const signIn = { ipc: null, leftover: null }; // what the last sign-in page saw
+let failing = 0; // how many more renewals go wrong on the server's side
+const signIn = { ipc: null, leftover: null, shown: 0 }; // what the last sign-in page saw
 const likes = new Set();
 const follows = new Set([2]);
 
@@ -52,6 +54,9 @@ const user = (id, name, extra = {}) => ({
 });
 const USERS = [user(1, 'Night Modem'), user(2, 'Tape Deck Tuesday'), user(3, 'Cassandra Vale'), user(4, 'DJ Floppy')];
 const ME = { ...user(9, 'flint95'), plan: 'Free' };
+
+// A picture of two colours, for some of the tracks.
+const artwork = (i) => (i % 3 === 2 ? '' : `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="hsl(${(i * 67) % 360} 75% 45%)"/><circle cx="68" cy="36" r="30" fill="hsl(${(i * 67 + 150) % 360} 80% 60%)"/></svg>`)}`);
 
 const TITLES = [
   'Dial-Up Lullaby', 'Blue Screen Sunrise', 'Defrag (Slow Version)', 'Screensaver Pipes',
@@ -65,7 +70,7 @@ const track = (i) => {
   const id = REAL_IDS[i] ?? i + 1;
   return {
     id, urn: `soundcloud:tracks:${id}`, kind: 'track', title: TITLES[i % TITLES.length],
-    duration: 120000 + i * 17000, user: USERS[i % USERS.length], artwork_url: '',
+    duration: 120000 + i * 17000, user: USERS[i % USERS.length], artwork_url: artwork(i),
     playback_count: 500 + i * i * 3127, access: null, policy: i === 6 ? 'SNIP' : i === 7 ? 'BLOCK' : 'ALLOW',
     permalink_url: `https://soundcloud.com/mock/track-${i + 1}`,
     waveform_url: `${ORIGIN}/wave/${id}.json`, description: 'Recorded on a 486.\nSecond line.', genre: 'Ambient',
@@ -118,7 +123,7 @@ function sessionCookies() {
   const renewal = secret('rt');
   access.add(token);
   refresh.add(renewal);
-  return [`oauth_token=${token}; Path=/`, `oauth_refresh_token=${renewal}; Path=/; HttpOnly`];
+  return [`oauth_token=${token}; Path=/; Max-Age=86400`, `oauth_refresh_token=${renewal}; Path=/; Max-Age=86400; HttpOnly`];
 }
 
 // The real page waits for a person. This one waits just long enough to be
@@ -207,6 +212,7 @@ const server = createServer(async (req, res) => {
   if (path === '/__report') { console.log('E2E', String(url.searchParams.get('m')).replace(/\s*\n\s*/g, ' / ')); return json(res, 200, {}); }
   if (path === '/__expire') { access.clear(); return json(res, 200, { ok: true }); }
   if (path === '/__revoke') { access.clear(); refresh.clear(); return json(res, 200, { ok: true }); }
+  if (path === '/__fail') { failing = Number(url.searchParams.get('n')); return json(res, 200, { ok: true }); }
   if (path === '/__signin') return json(res, 200, signIn);
   if (path.startsWith('/wave/')) {
     return json(res, 200, { width: 1800, height: 140, samples: Array.from({ length: 1800 }, (_, i) => 40 + (i % 90)) });
@@ -219,6 +225,7 @@ const server = createServer(async (req, res) => {
     return json(res, 200, { silent: pageSilent });
   }
   if (path === '/signin') {
+    signIn.shown += 1;
     signIn.leftover = !!cookie(req, 'oauth_token') || !!cookie(req, 'oauth_refresh_token');
     return html(res, SIGN_IN_PAGE);
   }
@@ -226,13 +233,18 @@ const server = createServer(async (req, res) => {
     signIn.ipc = url.searchParams.get('ipc');
     return html(res, '<!doctype html><p>Signed in</p>', { 'Set-Cookie': sessionCookies() });
   }
-  // Any website page renews a session, and only for a visitor without one.
-  if (path === '/') {
+  // Renews a session, the way the website's scripts ask for it. It clears a cookie
+  // that's no good, but not when the renewal itself went wrong. Pages don't renew.
+  if (path === '/home') return html(res, '<!doctype html><title>Home</title><p>Home</p>');
+  if (path === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('User-agent: *'); }
+  if (path === '/n/api/refresh-token' && req.method === 'POST') {
     const renewal = cookie(req, 'oauth_refresh_token');
-    if (!cookie(req, 'oauth_token') && refresh.delete(renewal)) {
-      return html(res, '<!doctype html><p>Home</p>', { 'Set-Cookie': sessionCookies() });
-    }
-    return html(res, '<!doctype html><p>Home</p>');
+    if (failing > 0 || !renewal) { failing -= 1; res.writeHead(500); return res.end(); }
+    const good = refresh.delete(renewal);
+    res.writeHead(good ? 200 : 401, {
+      'Set-Cookie': good ? sessionCookies() : ['oauth_token=; Path=/; Max-Age=0', 'oauth_refresh_token=; Path=/; Max-Age=0; HttpOnly'],
+    });
+    return res.end();
   }
 
   if (!bearer(req)) return json(res, 401, { error: 'unauthorized' });

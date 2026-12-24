@@ -3,8 +3,11 @@
 //! the `oauth_token` cookie is all the API needs, so nothing has to be set up.
 //!
 //! That session lasts about a day. The sign-in also leaves a long-lived refresh
-//! cookie, and any page load that carries it gets a new session from the
-//! website's server, so `renew` just loads a page where nobody can see it.
+//! cookie, which the website trades for a new session at an address of its own. So
+//! `renew` opens a page of the site where nobody can see it and does the same.
+//!
+//! The server is only sure to clear that cookie when it turns a login down outright.
+//! So a renewal that fails with the cookie still there never deletes the login.
 
 use crate::client::AppError;
 use crate::store::Token;
@@ -23,13 +26,22 @@ const RENEW_WINDOW: &str = "renew";
 const PAGE_WINDOW: &str = "track-page";
 const SITE: &str = "soundcloud.com";
 const SIGN_IN_URL: &str = "https://soundcloud.com/signin";
-const RENEW_URL: &str = "https://soundcloud.com/";
+const HOME_URL: &str = "https://soundcloud.com/";
+/// Any page of the site can ask for a session, and this one has no scripts of its own. On a real
+/// page those could renew the session at the same moment, with the same cookie, which
+/// is only good once.
+const RENEW_URL: &str = "https://soundcloud.com/robots.txt";
+/// What the website's own scripts do when a session runs out. The page can't call the
+/// app, so the answer's status goes in its title.
+const RENEW: &str = "fetch('/n/api/refresh-token', { method: 'POST', credentials: 'include' })\
+.then((r) => r.status, () => 0).then((status) => { document.title = `renewed ${status}`; });";
 const SESSION_COOKIE: &str = "oauth_token";
+const REFRESH_COOKIE: &str = "oauth_refresh_token";
 const POLL: Duration = Duration::from_millis(400);
 const RENEW_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long SoundCloud gets, once its page has loaded, to hand out a session.
-/// Long enough for the site's own scripts on a slow link.
-const RENEW_GRACE: Duration = Duration::from_secs(5);
+/// Long enough for a slow link.
+const RENEW_GRACE: Duration = Duration::from_secs(8);
 /// SoundCloud's pages can start playing as they load, which would sound over
 /// Sound95 and count as a play. These windows are never there for the audio, so
 /// `play` fails the way it does when a browser blocks autoplay.
@@ -60,15 +72,17 @@ fn on_site(domain: &str, host: &str) -> bool {
 }
 
 /// The sign-in site's cookies. Not `cookies_for_url`, which panics if the
-/// window closes during the call.
-fn site_cookies(window: &WebviewWindow) -> Vec<Cookie<'static>> {
+/// window closes during the call. None means they couldn't be read.
+fn read_cookies(window: &WebviewWindow) -> Option<Vec<Cookie<'static>>> {
     let url = sign_in_url();
     let host = url.host_str().unwrap_or_default();
-    let cookies = window.cookies().unwrap_or_default();
-    cookies
-        .into_iter()
-        .filter(|c| on_site(c.domain().unwrap_or_default(), host))
-        .collect()
+    let mut cookies = window.cookies().ok()?;
+    cookies.retain(|c| on_site(c.domain().unwrap_or_default(), host));
+    Some(cookies)
+}
+
+fn site_cookies(window: &WebviewWindow) -> Vec<Cookie<'static>> {
+    read_cookies(window).unwrap_or_default()
 }
 
 fn session(window: &WebviewWindow) -> Option<String> {
@@ -78,19 +92,39 @@ fn session(window: &WebviewWindow) -> Option<String> {
         .map(|c| c.value().to_string())
 }
 
-/// Opens the sign-in window and waits for the session, or for the window to
-/// be closed. `rejected` says no session is held, because there never was one
-/// or the API turned it down.
-pub async fn sign_in(handle: &AppHandle, rejected: bool) -> Result<Token, AppError> {
-    cancel(handle);
-    // A session the API turned down would otherwise log straight back in. One
-    // still held keeps its cookies, the long-lived one that renews it included:
-    // if this sign-in is closed unfinished, say because SoundCloud can't be
-    // reached, that session can still be renewed later.
-    if let Some(main) = handle.get_webview_window("main").filter(|_| rejected) {
-        for cookie in site_cookies(&main) {
-            let _ = main.delete_cookie(cookie);
+fn forget_session(window: &WebviewWindow) {
+    for cookie in site_cookies(window) {
+        if cookie.name() == SESSION_COOKIE {
+            let _ = window.delete_cookie(cookie);
         }
+    }
+}
+
+/// Whether the cookie that renews sessions is there, or None if that can't be told.
+fn renewable(handle: &AppHandle) -> Option<bool> {
+    let cookies = read_cookies(&handle.get_webview_window("main")?)?;
+    Some(
+        cookies
+            .iter()
+            .any(|c| c.name() == REFRESH_COOKIE && !c.value().is_empty()),
+    )
+}
+
+/// Whether SoundCloud still remembers an earlier sign-in here.
+pub fn remembered(handle: &AppHandle) -> bool {
+    renewable(handle) == Some(true)
+}
+
+/// Opens the sign-in window and waits for the session, or for the window to
+/// be closed.
+pub async fn sign_in(handle: &AppHandle) -> Result<Token, AppError> {
+    cancel(handle);
+    // An old session would otherwise log straight back in. The cookie that renews
+    // it stays: SoundCloud clears that one itself once it's no good, and if this
+    // sign-in is closed unfinished the login can still be renewed later. The site's
+    // other cookies stay too, or it would ask about those and robots every time.
+    if let Some(main) = handle.get_webview_window("main") {
+        forget_session(&main);
     }
     let page = WebviewUrl::External(sign_in_url());
     let mut builder = WebviewWindowBuilder::new(handle, WINDOW, page)
@@ -130,23 +164,81 @@ fn refused(loaded: Option<Instant>) -> bool {
     loaded.is_some_and(|at| at.elapsed() >= RENEW_GRACE)
 }
 
-/// Gets a new session without showing anything. None means the website wants
-/// a real sign-in.
-pub async fn renew(handle: &AppHandle, rejected: &str) -> Option<Token> {
-    let main = handle.get_webview_window("main")?;
-    // The server only hands out a session to a visitor without one.
-    for cookie in site_cookies(&main) {
-        if cookie.name() == SESSION_COOKIE {
-            let _ = main.delete_cookie(cookie);
+/// How a renewal ended. Only `Refused` is a clear no: SoundCloud answers a login
+/// it no longer knows the same way as one it can't look up just now.
+#[derive(Debug, PartialEq)]
+pub enum Renewal {
+    Renewed(String),
+    /// SoundCloud cleared its cookie, so it takes a real sign-in.
+    Refused,
+    /// SoundCloud answered, but without a session or a reason.
+    Failed,
+    /// No answer, which says nothing about the login.
+    Unreachable,
+}
+
+/// What came of asking for a session once.
+struct Attempt {
+    access: Option<String>,
+    answered: bool,
+}
+
+/// What an attempt says about the login. `renewable` is None if the cookies
+/// couldn't be read, say because the app is quitting.
+fn outcome(attempt: Attempt, renewable: Option<bool>) -> Renewal {
+    match (attempt.access, renewable) {
+        (Some(access), _) => Renewal::Renewed(access),
+        (None, Some(false)) => Renewal::Refused,
+        (None, Some(true)) if attempt.answered => Renewal::Failed,
+        (None, _) => Renewal::Unreachable,
+    }
+}
+
+/// Gets a new session without showing anything.
+pub async fn renew(handle: &AppHandle, rejected: &str) -> Renewal {
+    // Without the cookie there is nothing to renew with.
+    if renewable(handle) == Some(false) {
+        return Renewal::Refused;
+    }
+    let mut result = Renewal::Unreachable;
+    // Asking for it is what the website does now. Its pages used to hand one out as
+    // they loaded, and may again.
+    for ask in [true, false] {
+        let Some(attempt) = attempt(handle, rejected, ask).await else {
+            return Renewal::Unreachable; // quitting, or a Log Off
+        };
+        result = outcome(attempt, renewable(handle));
+        if result != Renewal::Failed {
+            break;
         }
     }
-    let page = WebviewUrl::External(page_url(RENEW_URL, "SOUND95_RENEW_URL"));
-    // A refusal is a page that loads without a session. Waiting out the whole
+    result
+}
+
+/// Opens a page nobody sees and waits for a session. It either asks for one, or is
+/// one that might come with it. None means its window was closed.
+async fn attempt(handle: &AppHandle, rejected: &str, ask: bool) -> Option<Attempt> {
+    let main = handle.get_webview_window("main")?;
+    let (url, script) = if ask {
+        (page_url(RENEW_URL, "SOUND95_RENEW_URL"), RENEW)
+    } else {
+        // Pages only hand a session to a visitor without one.
+        forget_session(&main);
+        (page_url(HOME_URL, "SOUND95_HOME_URL"), NO_PLAYBACK)
+    };
+    // A page that loads and sets no session never will. Waiting out the whole
     // timeout for it held up every request, and the login prompt with them.
     let loaded = Arc::new(Mutex::new(None));
     let mark = loaded.clone();
-    let window = WebviewWindowBuilder::new(handle, RENEW_WINDOW, page)
-        .initialization_script(NO_PLAYBACK)
+    let status = Arc::new(Mutex::new(None));
+    let answer = status.clone();
+    let window = WebviewWindowBuilder::new(handle, RENEW_WINDOW, WebviewUrl::External(url))
+        .initialization_script(script)
+        .on_document_title_changed(move |_, title| {
+            if let (Some(code), Ok(mut status)) = (answer_of(&title), answer.lock()) {
+                *status = Some(code);
+            }
+        })
         .visible(false)
         .on_page_load(move |_, payload| {
             if let Ok(mut at) = mark.lock() {
@@ -155,16 +247,28 @@ pub async fn renew(handle: &AppHandle, rejected: &str) -> Option<Token> {
         })
         .build()
         .ok()?;
-    let loaded_at = || loaded.lock().ok().and_then(|at| *at);
     let started = Instant::now();
     let mut access = None;
-    while access.is_none() && started.elapsed() < RENEW_TIMEOUT && !refused(loaded_at()) {
+    let mut answered = false;
+    while access.is_none() && !answered && started.elapsed() < RENEW_TIMEOUT {
+        // Read before the wait, which gives the answer's cookies time to land.
+        let code = status.lock().ok().and_then(|code| *code);
+        answered = code.is_some() || refused(loaded.lock().ok().and_then(|at| *at));
         tokio::time::sleep(POLL).await;
         handle.get_webview_window(RENEW_WINDOW)?;
         access = session(&window).filter(|s| s != rejected);
+        if code == Some(0) {
+            answered = false;
+            break;
+        }
     }
     let _ = window.destroy();
-    access.map(|access| Token { access })
+    Some(Attempt { access, answered })
+}
+
+/// The status that `RENEW` left in its page's title. 0 is no answer at all.
+fn answer_of(title: &str) -> Option<u16> {
+    title.strip_prefix("renewed ")?.parse().ok()
 }
 
 /// Shows a track's real SoundCloud page, signed in, for its Like button. SoundCloud's
@@ -258,6 +362,30 @@ mod tests {
         assert!(refused("http://soundcloud.com/xight/hello"));
         assert!(refused("https://soundcloud.com.evil.example/xight"));
         assert!(refused("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn only_a_cleared_cookie_ends_the_login() {
+        let none = |answered| Attempt {
+            access: None,
+            answered,
+        };
+        let new = Attempt {
+            access: Some("new".into()),
+            answered: true,
+        };
+        assert_eq!(outcome(new, Some(true)), Renewal::Renewed("new".into()));
+        assert_eq!(outcome(none(true), Some(false)), Renewal::Refused);
+        assert_eq!(outcome(none(true), Some(true)), Renewal::Failed);
+        assert_eq!(outcome(none(false), Some(true)), Renewal::Unreachable);
+        assert_eq!(outcome(none(true), None), Renewal::Unreachable);
+    }
+
+    #[test]
+    fn the_answer_comes_from_the_title() {
+        assert_eq!(answer_of("renewed 200"), Some(200));
+        assert_eq!(answer_of("renewed 0"), Some(0));
+        assert_eq!(answer_of("SoundCloud"), None);
     }
 
     #[test]

@@ -9,12 +9,13 @@ mod update;
 mod visual;
 
 use client::{AppError, Client};
+use login::Renewal;
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use store::Token;
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
@@ -23,11 +24,15 @@ use tokio::sync::Mutex;
 use url::Url;
 
 const RETRY_AFTER: Duration = Duration::from_millis(600);
+/// How long a renewal that failed is left alone. Every request made with an
+/// old session asks for one, and each takes a while to fail.
+const RENEW_AGAIN_AFTER: Duration = Duration::from_secs(20);
 
 struct App {
     client: Client,
     /// Requests fail together when a session expires, but one renewal will do.
-    renewing: Mutex<()>,
+    /// Holds when the last one failed.
+    renewing: Mutex<Option<Instant>>,
     /// Held to check the stored session and change it in one step, so a renewal
     /// that finishes late can't undo a Log Off.
     changing: Mutex<()>,
@@ -37,7 +42,7 @@ impl App {
     fn new(client: Client) -> Self {
         Self {
             client,
-            renewing: Mutex::new(()),
+            renewing: Mutex::new(None),
             changing: Mutex::new(()),
         }
     }
@@ -90,11 +95,41 @@ async fn status(app: State<'_, App>) -> Result<Status, AppError> {
     })
 }
 
+/// Logs back in without asking, if SoundCloud still remembers a sign-in here.
+/// Log Off makes it forget, so this never undoes one.
 #[tauri::command]
-async fn login(app: State<'_, App>, handle: tauri::AppHandle) -> Result<(), AppError> {
-    // A session that's still held wasn't turned down, so the cookie that renews it stays.
-    let rejected = app.client.snapshot().await.user.is_none();
-    let token = login::sign_in(&handle, rejected).await?;
+async fn resume(app: State<'_, App>, handle: tauri::AppHandle) -> Result<Status, AppError> {
+    // This is asked for, so a session that's held gets another go at renewing too.
+    let mut failed = app.renewing.lock().await;
+    *failed = None;
+    let logged_on = app.client.snapshot().await.user.is_some();
+    if logged_on || !login::remembered(&handle) {
+        return Ok(Status { logged_on });
+    }
+    let access = match login::renew(&handle, "").await {
+        Renewal::Renewed(access) => access,
+        Renewal::Refused => return Ok(Status { logged_on: false }),
+        Renewal::Failed => return Err(client::not_renewed()),
+        Renewal::Unreachable => return Err(client::unreachable()),
+    };
+    let _changing = app.changing.lock().await;
+    // A Log Off while this ran wins.
+    let logged_on = login::remembered(&handle);
+    if logged_on {
+        app.client.set_session(Token { access }).await?;
+    }
+    Ok(Status { logged_on })
+}
+
+/// Signs in on SoundCloud's page. `fresh` forgets every account signed in here
+/// before, Google's and Apple's included, to pick another one.
+#[tauri::command]
+async fn login(app: State<'_, App>, handle: AppHandle, fresh: bool) -> Result<(), AppError> {
+    if fresh {
+        login::close_all(&handle);
+        login::forget(&handle);
+    }
+    let token = login::sign_in(&handle).await?;
     let _changing = app.changing.lock().await;
     app.client.set_session(token).await
 }
@@ -115,20 +150,31 @@ async fn logout(app: State<'_, App>, handle: tauri::AppHandle) -> Result<(), App
 }
 
 async fn renew(app: &App, handle: &AppHandle, rejected: &str) -> Result<(), AppError> {
-    let _one_at_a_time = app.renewing.lock().await;
+    let mut failed = app.renewing.lock().await;
     if app.client.access_token().await? != rejected {
         return Ok(());
     }
-    let renewed = login::renew(handle, rejected).await;
-    // Quitting during a renewal shouldn't cost the login.
-    if renewed.is_none() && handle.get_webview_window("main").is_none() {
-        return Err(client::expired());
+    if failed.is_some_and(|at| at.elapsed() < RENEW_AGAIN_AFTER) {
+        return Err(client::not_renewed());
     }
+    *failed = None;
     // A Log Off or a new sign-in while this ran wins, and the caller then
     // tries again with whatever is stored now.
-    let expired = renewed.is_none();
-    if app.replace_session(rejected, renewed).await? && expired {
-        return Err(client::expired());
+    match login::renew(handle, rejected).await {
+        Renewal::Renewed(access) => {
+            app.replace_session(rejected, Some(Token { access }))
+                .await?;
+        }
+        Renewal::Refused => {
+            if app.replace_session(rejected, None).await? {
+                return Err(client::expired());
+            }
+        }
+        Renewal::Failed => {
+            *failed = Some(Instant::now());
+            return Err(client::not_renewed());
+        }
+        Renewal::Unreachable => return Err(client::unreachable()),
     }
     Ok(())
 }
@@ -416,6 +462,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            resume,
             login,
             cancel_login,
             logout,

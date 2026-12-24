@@ -11,10 +11,11 @@ const ACCESS = { BLOCK: 'blocked', SNIP: 'preview' };
 let me = null;
 export const setMe = (user) => { me = user?.id ?? null; };
 
-// When a session can't be renewed, the backend has already logged out. The page is
-// told once, so it stops showing you as logged in and can offer to log in again.
+// When a session can't be renewed, the page is told once, so it stops showing you as
+// logged in and can offer to log in again. The backend has logged out by then, unless
+// SoundCloud never said why.
 const invoke = (...args) => window.__TAURI__.core.invoke(...args).catch((e) => {
-  if (me != null && e?.code === 'session_expired') {
+  if (me != null && ['session_expired', 'not_renewed'].includes(e?.code)) {
     me = null;
     window.dispatchEvent(new CustomEvent('sound95:expired', { detail: e }));
   }
@@ -37,7 +38,8 @@ export function url(path, params = {}) {
 
 export const api = {
   status: () => invoke('status'),
-  login: () => invoke('login'),
+  resume: () => invoke('resume'),
+  login: (fresh = false) => invoke('login', { fresh }),
   cancelLogin: () => invoke('cancel_login'),
   logout: () => invoke('logout'),
   get: (target) => invoke('api_get', { target }),

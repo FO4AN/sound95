@@ -8,7 +8,23 @@ export const session = {
   user: null,
   liked: new Set(),
   playlists: [],
+  connecting: false, // logged in, but SoundCloud hasn't answered yet
 };
+
+const ACCOUNT_KEY = 'sound95.account';
+
+/** Who was last logged in here: a name and a picture, to greet them by. */
+export function lastAccount() {
+  try { return JSON.parse(localStorage.getItem(ACCOUNT_KEY)); } catch { return null; }
+}
+
+export function forgetAccount() {
+  try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* optional */ }
+}
+
+function rememberAccount({ username, avatar_url: avatar }) {
+  try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ name: username, avatar: avatar || '' })); } catch { /* optional */ }
+}
 
 const WATCH_EVERY_MS = 3000;
 const MAX_PLAYLIST_PAGES = 20;
@@ -58,6 +74,7 @@ export async function loadSession() {
     if (status.logged_on) {
       session.user = await api.get('/me');
       setMe(session.user);
+      rememberAccount(session.user);
       const [likes, playlists] = await Promise.allSettled([
         api.get(paths.likeIds()),
         page(paths.myPlaylists(), normalizePlaylist),

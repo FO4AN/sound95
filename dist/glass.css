@@ -1,0 +1,136 @@
+/* The Glass looks: Modern, in see-through panels over light. The light (#ambient) is
+   three soft blobs in the hues ambient.js takes from the artwork, and the accent
+   follows them. Only what covers other content blurs what's under it, since blurring
+   the drifting light, which is smooth already, would cost a lot and change nothing. */
+
+[data-theme="glass"] {
+  --glow: hsl(var(--h1, 262) 60% 24%);
+  --bg: linear-gradient(135deg, hsl(var(--h1, 262) 45% 20%), #0b0b14 55%, hsl(var(--h2, 192) 50% 16%));
+  --panel: rgba(255, 255, 255, .065);
+  --card: rgba(255, 255, 255, .09);
+  --card-hover: rgba(255, 255, 255, .16);
+  --elevated: rgba(28, 28, 40, .72);
+  --line: rgba(255, 255, 255, .13);
+  --hover: rgba(255, 255, 255, .08);
+  --hover-strong: rgba(255, 255, 255, .15);
+  --track: rgba(255, 255, 255, .24);
+  --scroll: rgba(255, 255, 255, .22);
+  --accent: hsl(var(--h1, 262) 90% 78%);
+  --accent-text: #0c0a16;
+  --accent-deep: hsl(var(--h1, 262) 60% 45% / .45);
+  --solid: #14141f;
+  --edge: rgba(255, 255, 255, .2);
+  --logo-tile: #15151f;
+  --fg: #ffffff; --muted: #b9b9c8; --light: #c9c9d6; --shadow: #4a4a5c; --hilite: #4a4a5c; --dark: #000000; --disabled: #77778a;
+  color-scheme: dark;
+}
+[data-theme="glass-light"] {
+  --bg: linear-gradient(135deg, hsl(var(--h1, 262) 70% 88%), #f3f3f9 55%, hsl(var(--h2, 192) 70% 86%));
+  --panel: rgba(255, 255, 255, .5);
+  --card: rgba(255, 255, 255, .62);
+  --card-hover: rgba(255, 255, 255, .9);
+  --elevated: rgba(250, 250, 255, .78);
+  --line: rgba(20, 20, 50, .1);
+  --hover: rgba(255, 255, 255, .5);
+  --hover-strong: rgba(255, 255, 255, .8);
+  --track: rgba(20, 20, 50, .2);
+  --scroll: rgba(20, 20, 50, .22);
+  --accent: hsl(var(--h1, 262) 65% 33%);
+  --accent-text: #ffffff;
+  --accent-deep: hsl(var(--h1, 262) 75% 78% / .55);
+  --solid: #f4f4fa;
+  --edge: rgba(255, 255, 255, .9);
+  --logo-tile: #15151f;
+  --fg: #14141f; --muted: #55566a; --light: #444557; --shadow: #c3c4d2; --hilite: #c3c4d2; --dark: #85869a; --disabled: #9697a8;
+  color-scheme: light;
+}
+[data-theme="glass"], [data-theme="glass-light"] {
+  --face: var(--panel);
+  --paper: var(--panel);
+  --text: var(--fg);
+  --select: var(--accent);
+  --select-text: var(--accent-text);
+  --desktop: var(--bg);
+  --link: var(--text);
+  --ink: var(--text);
+  --ink-back: var(--solid);
+  --raised: 0 0 transparent;
+  --pressed: 0 0 transparent;
+  --sunken: 0 0 transparent;
+  --sunken-thin: 0 0 transparent;
+  --raised-thin: 0 0 transparent;
+  --etched: 0 0 transparent;
+  --etch: transparent;
+  --tooltip: var(--elevated);
+  --pane: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line), 0 10px 34px rgba(0, 0, 0, .16);
+}
+
+html[data-glass="on"], html[data-glass="on"] body { background: var(--solid); }
+
+/* ---------- The light ---------- */
+
+[data-glass="on"] #ambient { display: block; position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
+[data-glass="on"].has-backdrop #ambient { display: none; }
+/* Drawn at a quarter of their size, which a soft gradient doesn't show. ambient.js moves
+   them, a few times a second: a CSS animation would redraw the window at full rate. */
+[data-glass="on"] #ambient i { position: absolute; left: 0; top: 0; width: 46vmax; height: 46vmax; transform-origin: 0 0; will-change: transform; }
+[data-glass="on"] #ambient i:nth-child(1) { --c: hsl(var(--h1, 262) 72% 46%); transform: translate(-34vmax, -44vmax) scale(2); }
+[data-glass="on"] #ambient i:nth-child(2) { --c: hsl(var(--h2, 192) 74% 38%); transform: translate(46vmax, -18vmax) scale(2); }
+[data-glass="on"] #ambient i:nth-child(3) { --c: hsl(var(--h3, 322) 68% 42%); transform: translate(8vmax, 20vmax) scale(2); }
+[data-glass="on"] #ambient i { background: radial-gradient(closest-side, var(--c), color-mix(in srgb, var(--c) 55%, transparent) 38%, transparent); }
+[data-theme="glass-light"] #ambient i { opacity: .55; }
+[data-theme="glass-light"] #ambient i:nth-child(1) { --c: hsl(var(--h1, 262) 85% 76%); }
+[data-theme="glass-light"] #ambient i:nth-child(2) { --c: hsl(var(--h2, 192) 85% 72%); }
+[data-theme="glass-light"] #ambient i:nth-child(3) { --c: hsl(var(--h3, 322) 85% 80%); }
+
+/* ---------- Panels ---------- */
+
+[data-glass="on"] #main-window { padding: 0 12px 4px; }
+[data-glass="on"] .workspace { gap: 12px; }
+[data-glass="on"] :is(.sidebar, .content, .queue) { border-radius: 18px; box-shadow: var(--pane); }
+[data-glass="on"] #main-window .queue-list { background: transparent; }
+[data-glass="on"] .playerbar { margin-top: 12px; padding: 0 18px; border-radius: 22px; background: var(--panel); box-shadow: var(--pane); }
+[data-glass="on"] #main-window > .statusbar { padding-top: 4px; }
+[data-glass="on"] :is(.tree-item, .row, .q-item, .menu-item) { border-radius: 10px; }
+[data-glass="on"] :is(.toolbar button.tool, .account, .address input) { box-shadow: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line); }
+[data-glass="on"] .address input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+[data-glass="on"] button.default { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 8px 24px var(--accent-deep); }
+[data-glass="on"] .tab.selected { color: var(--solid); }
+[data-glass="on"] .tool-play { color: var(--solid) !important; box-shadow: 0 6px 20px var(--accent-deep) !important; }
+[data-glass="on"] :is(.np-art, .row .row-art img, .q-item img, .q-item .q-blank, .row .row-art svg.ic) { border-radius: 10px; }
+[data-glass="on"] :is(.tile, .tile-art, .genres button, .hero-art) { border-radius: 14px; }
+[data-glass="on"] .tile:hover { background: var(--card); box-shadow: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line); }
+[data-glass="on"] .genres button { background: hsl(var(--hue, 170) 70% 52% / .34); box-shadow: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line); }
+[data-glass="on"] .genres button:hover:not(:disabled) { background: hsl(var(--hue, 170) 72% 55% / .5); }
+[data-theme="glass-light"] .genres button { color: hsl(var(--hue, 170) 70% 18%); }
+[data-glass="on"] .hero { background: linear-gradient(180deg, var(--accent-deep), transparent); }
+[data-glass="on"] .now { border-radius: 18px; background: linear-gradient(160deg, var(--accent-deep), var(--panel) 70%); box-shadow: var(--pane); }
+[data-glass="on"] .mini-viz { background: rgba(0, 0, 0, .25); }
+
+/* ---------- What covers other content ---------- */
+
+[data-glass="on"] :is(.menu, .balloon, .list-head), [data-glass="on"] .window:not(#main-window) {
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+}
+[data-glass="on"] .window:not(#main-window) { border-radius: 20px; background: var(--elevated); box-shadow: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line), 0 30px 80px rgba(0, 0, 0, .45); }
+[data-glass="on"] .menu { padding: 6px; border-radius: 14px; box-shadow: inset 0 1px 0 var(--edge), inset 0 0 0 1px var(--line), 0 18px 44px rgba(0, 0, 0, .38); }
+[data-glass="on"] .balloon { border-radius: 16px; }
+[data-glass="on"] .view .list-head { border-radius: 10px; }
+[data-glass="on"] .list-head { background: color-mix(in srgb, var(--solid) 62%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
+[data-glass="on"] .scrim { background: rgba(6, 6, 14, .42); }
+[data-theme="glass-light"] .scrim { background: rgba(60, 60, 100, .2); }
+[data-glass="on"] select.dropdown option, [data-glass="on"] select.dropdown optgroup { background: var(--solid); color: var(--text); }
+[data-glass="on"] :is(.field input, textarea.paste, select.dropdown) { border-radius: 10px; }
+[data-glass="on"].has-backdrop :is(#main-window .sunken, .queue, .playerbar) { background: color-mix(in srgb, var(--solid) 52%, transparent); }
+[data-glass="on"].has-backdrop #main-window .queue-list { background: transparent; }
+[data-glass="on"].has-backdrop .playerbar { margin-top: 12px; border-radius: 22px; }
+
+/* The little previews in the welcome and Settings. */
+.look-preview:is([data-theme="glass"], [data-theme="glass-light"]) :is(.lp-side, .lp-main) { box-shadow: inset 0 0 0 1px var(--line); }
+.look-preview:is([data-theme="glass"], [data-theme="glass-light"]) .lp-bar { border-radius: 3px; background: var(--panel); }
+
+/* In a small window Up Next lies over the page. */
+@media (max-width: 1000px) {
+  [data-glass="on"] .queue { background: color-mix(in srgb, var(--solid) 80%, transparent); -webkit-backdrop-filter: blur(28px); backdrop-filter: blur(28px); }
+}
